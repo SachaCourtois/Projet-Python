@@ -17,10 +17,10 @@ img1 = cv.imread(image1_path)
 img2 = cv.imread(image2_path)
 
 if img1 is None:
-    raise FileNotFoundError(f"Impossible de lire : {image1_path}")
+    raise FileNotFoundError(image1_path)
 
 if img2 is None:
-    raise FileNotFoundError(f"Impossible de lire : {image2_path}")
+    raise FileNotFoundError(image2_path)
 
 
 # ==========================================
@@ -32,7 +32,7 @@ img2_gray = cv.cvtColor(img2, cv.COLOR_BGR2GRAY)
 
 
 # ==========================================
-# 3. REDIMENSIONNEMENT POUR LE TRAITEMENT
+# 3. REDIMENSIONNEMENT
 # ==========================================
 
 def resize_image(img, max_width=1600, max_height=1200):
@@ -60,11 +60,11 @@ img2_small = resize_image(img2_gray)
 
 
 # ==========================================
-# 4. DETECTION DES FEATURES AVEC ORB
+# 4. DETECTION ORB
 # ==========================================
 
 orb = cv.ORB_create(
-    nfeatures=5000,
+    nfeatures=4000,
     scaleFactor=1.2,
     nlevels=8,
     edgeThreshold=20,
@@ -83,13 +83,17 @@ print("Points image 1 :", len(keypoints1))
 print("Points image 2 :", len(keypoints2))
 
 if descriptors1 is None or descriptors2 is None:
-    raise ValueError("Aucun descripteur détecté dans une des images.")
+    raise ValueError("Aucun descripteur détecté.")
 
 
 # ==========================================
-# 5. BRUTE FORCE MATCHING KNN
+# 5. MATCHING AVEC KNN
 # ==========================================
-bf = cv.BFMatcher(cv.NORM_HAMMING, crossCheck=False)
+
+bf = cv.BFMatcher(
+    cv.NORM_HAMMING,
+    crossCheck=False
+)
 
 knn_matches = bf.knnMatch(
     descriptors1,
@@ -97,7 +101,14 @@ knn_matches = bf.knnMatch(
     k=2
 )
 
+
+# ==========================================
+# 6. RATIO TEST DE LOWE
+# ==========================================
+
 good_matches = []
+
+ratio_threshold = 0.75
 
 for pair in knn_matches:
 
@@ -106,22 +117,60 @@ for pair in knn_matches:
 
     m, n = pair
 
-    if m.distance < 0.75 * n.distance:
+    if m.distance < ratio_threshold * n.distance:
         good_matches.append(m)
 
-
-# ==========================================
-# 6. SELECTION DES MEILLEURES CORRESPONDANCES
-# ==========================================
-
-# On conserve les 100 meilleurs matches maximum
-good_matches = knn_matches[:100]
-
-print("Nombre de matches affichés :", len(good_matches))
+print("Matches après Lowe :", len(good_matches))
 
 
 # ==========================================
-# 7. DESSIN DES CORRESPONDANCES
+# 7. FILTRAGE GEOMETRIQUE RANSAC
+# ==========================================
+
+if len(good_matches) < 4:
+    raise ValueError(
+        "Pas assez de correspondances pour calculer une homographie."
+    )
+
+src_pts = np.float32([
+    keypoints1[m.queryIdx].pt
+    for m in good_matches
+]).reshape(-1, 1, 2)
+
+dst_pts = np.float32([
+    keypoints2[m.trainIdx].pt
+    for m in good_matches
+]).reshape(-1, 1, 2)
+
+H, mask = cv.findHomography(
+    src_pts,
+    dst_pts,
+    cv.RANSAC,
+    3.0,
+    maxIters=5000,
+    confidence=0.995
+)
+
+if H is None or mask is None:
+    raise ValueError("Impossible de calculer une homographie fiable.")
+
+# Conserver uniquement les inliers
+inlier_matches = [
+    m for m, keep in zip(good_matches, mask.ravel())
+    if keep
+]
+
+print("Matches après RANSAC :", len(inlier_matches))
+
+print(
+    "Taux de correspondances géométriquement cohérentes :",
+    round(100 * len(inlier_matches) / len(good_matches), 2),
+    "%"
+)
+
+
+# ==========================================
+# 8. AFFICHAGE DES CORRESPONDANCES VALIDÉES
 # ==========================================
 
 matching_result = cv.drawMatches(
@@ -129,19 +178,18 @@ matching_result = cv.drawMatches(
     keypoints1,
     img2_small,
     keypoints2,
-    good_matches,
+    inlier_matches,
     None,
     matchColor=(0, 255, 0),
-    singlePointColor=(255, 0, 0),
+    singlePointColor=None,
     flags=cv.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS
 )
 
 
 # ==========================================
-# 8. AMELIORATION DE LA LISIBILITE
+# 9. AGRANDISSEMENT
 # ==========================================
 
-# Agrandissement pour une meilleure visualisation
 matching_result = cv.resize(
     matching_result,
     None,
@@ -150,9 +198,8 @@ matching_result = cv.resize(
     interpolation=cv.INTER_CUBIC
 )
 
-
 # ==========================================
-# 9. SAUVEGARDE EN HAUTE QUALITE
+# 10. SAUVEGARDE
 # ==========================================
 
 output_path = os.path.join(
@@ -166,7 +213,7 @@ print("Image sauvegardée :", output_path)
 
 
 # ==========================================
-# 10. AFFICHAGE AVEC MATPLOTLIB
+# 11. AFFICHAGE
 # ==========================================
 
 plt.figure(figsize=(20, 12), dpi=200)
@@ -176,15 +223,14 @@ plt.imshow(
 )
 
 plt.axis("off")
-plt.title("ORB Feature Matching", fontsize=18)
+plt.title("ORB Feature Matching - Lowe + RANSAC")
 
 plt.tight_layout()
-
 plt.show()
 
 
 # ==========================================
-# 11. AFFICHAGE AVEC OPENCV
+# 12. AFFICHAGE DES IMAGES
 # ==========================================
 
 cv.namedWindow("testphoto", cv.WINDOW_NORMAL)
