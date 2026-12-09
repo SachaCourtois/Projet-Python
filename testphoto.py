@@ -87,25 +87,27 @@ if descriptors1 is None or descriptors2 is None:
 
 
 # ==========================================
-# 5. BRUTE FORCE MATCHING
+# 5. BRUTE FORCE MATCHING KNN
 # ==========================================
+bf = cv.BFMatcher(cv.NORM_HAMMING, crossCheck=False)
 
-bf = cv.BFMatcher(
-    cv.NORM_HAMMING,
-    crossCheck=True
-)
-
-matches = bf.match(
+knn_matches = bf.knnMatch(
     descriptors1,
-    descriptors2
+    descriptors2,
+    k=2
 )
 
-matches = sorted(
-    matches,
-    key=lambda x: x.distance
-)
+good_matches = []
 
-print("Nombre total de matches :", len(matches))
+for pair in knn_matches:
+
+    if len(pair) < 2:
+        continue
+
+    m, n = pair
+
+    if m.distance < 0.75 * n.distance:
+        good_matches.append(m)
 
 
 # ==========================================
@@ -113,7 +115,7 @@ print("Nombre total de matches :", len(matches))
 # ==========================================
 
 # On conserve les 100 meilleurs matches maximum
-good_matches = matches[:100]
+good_matches = knn_matches[:100]
 
 print("Nombre de matches affichés :", len(good_matches))
 
