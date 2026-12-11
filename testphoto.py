@@ -162,15 +162,110 @@ inlier_matches = [
 
 print("Matches après RANSAC :", len(inlier_matches))
 
+inlier_ratio = len(inlier_matches) / len(good_matches)
 print(
     "Taux de correspondances géométriquement cohérentes :",
-    round(100 * len(inlier_matches) / len(good_matches), 2),
+    round(100 * inlier_ratio, 2),
     "%"
 )
 
+if len(inlier_matches) < 8 or inlier_ratio < 0.2:
+    raise ValueError(
+        "Correspondances trop faibles pour localiser la photo de manière fiable."
+    )
+
 
 # ==========================================
-# 8. AFFICHAGE DES CORRESPONDANCES VALIDÉES
+# 8. LOCALISATION SUR L'IMAGE DE REFERENCE
+# ==========================================
+
+query_height, query_width = img1_small.shape
+query_corners = np.float32([
+    [0, 0],
+    [query_width - 1, 0],
+    [query_width - 1, query_height - 1],
+    [0, query_height - 1]
+]).reshape(-1, 1, 2)
+
+projected_corners = cv.perspectiveTransform(query_corners, H).reshape(-1, 2)
+query_center = np.float32([[
+    [query_width / 2, query_height / 2]
+]])
+projected_center = cv.perspectiveTransform(query_center, H).reshape(2)
+
+if not np.isfinite(projected_corners).all() or not np.isfinite(projected_center).all():
+    raise ValueError("La transformation calculée ne donne pas une position valide.")
+
+reference_scale_x = img2_small.shape[1] / img2.shape[1]
+reference_scale_y = img2_small.shape[0] / img2.shape[0]
+center_x = projected_center[0] / reference_scale_x
+center_y = projected_center[1] / reference_scale_y
+
+# The theoretical table grid spans 0-3000 mm in x and 0-2000 mm in y.
+# Its origin is at the lower-left, so table y increases upward.
+table_width_mm = 3000
+table_height_mm = 2000
+table_x_mm = center_x * table_width_mm / img2.shape[1]
+table_y_mm = (img2.shape[0] - center_y) * table_height_mm / img2.shape[0]
+
+print(
+    "Centre de la photo sur l'image de référence "
+    f"(pixels) : x={center_x:.0f}, y={center_y:.0f}"
+)
+print(
+    "Position estimée sur la grille théorique "
+    f"(mm, origine en bas à gauche) : "
+    f"x={table_x_mm:.0f}, y={table_y_mm:.0f}"
+)
+
+location_result = cv.cvtColor(img2_small, cv.COLOR_GRAY2BGR)
+corner_points = np.round(projected_corners).astype(np.int32)
+cv.polylines(
+    location_result,
+    [corner_points],
+    isClosed=True,
+    color=(0, 0, 255),
+    thickness=5,
+    lineType=cv.LINE_AA
+)
+cv.putText(
+    location_result,
+    f"Table coordinates: x={table_x_mm:.0f} mm, y={table_y_mm:.0f} mm",
+    (30, 95),
+    cv.FONT_HERSHEY_SIMPLEX,
+    0.8,
+    (0, 0, 255),
+    2,
+    cv.LINE_AA
+)
+center_point = tuple(np.round(projected_center).astype(int))
+cv.drawMarker(
+    location_result,
+    center_point,
+    color=(0, 255, 0),
+    markerType=cv.MARKER_CROSS,
+    markerSize=30,
+    thickness=5
+)
+cv.putText(
+    location_result,
+    f"Photo center: ({center_x:.0f}, {center_y:.0f}) px",
+    (30, 55),
+    cv.FONT_HERSHEY_SIMPLEX,
+    1,
+    (0, 0, 255),
+    2,
+    cv.LINE_AA
+)
+
+location_path = os.path.join(base_dir, "location_result.png")
+if not cv.imwrite(location_path, location_result):
+    raise OSError(f"Impossible d'enregistrer l'image : {location_path}")
+print("Localisation sauvegardée :", location_path)
+
+
+# ==========================================
+# 9. AFFICHAGE DES CORRESPONDANCES VALIDÉES
 # ==========================================
 
 matching_result = cv.drawMatches(
@@ -187,7 +282,7 @@ matching_result = cv.drawMatches(
 
 
 # ==========================================
-# 9. AGRANDISSEMENT
+# 10. AGRANDISSEMENT
 # ==========================================
 
 matching_result = cv.resize(
@@ -199,7 +294,7 @@ matching_result = cv.resize(
 )
 
 # ==========================================
-# 10. SAUVEGARDE
+# 11. SAUVEGARDE
 # ==========================================
 
 output_path = os.path.join(
@@ -213,7 +308,7 @@ print("Image sauvegardée :", output_path)
 
 
 # ==========================================
-# 11. AFFICHAGE
+# 12. AFFICHAGE
 # ==========================================
 
 plt.figure(figsize=(20, 12), dpi=200)
@@ -230,7 +325,7 @@ plt.show()
 
 
 # ==========================================
-# 12. AFFICHAGE DES IMAGES
+# 13. AFFICHAGE DES IMAGES
 # ==========================================
 
 cv.namedWindow("testphoto", cv.WINDOW_NORMAL)
@@ -241,6 +336,9 @@ cv.imshow("table", img2)
 
 cv.namedWindow("Matching Result", cv.WINDOW_NORMAL)
 cv.imshow("Matching Result", matching_result)
+
+cv.namedWindow("Estimated location", cv.WINDOW_NORMAL)
+cv.imshow("Estimated location", location_result)
 
 cv.waitKey(0)
 cv.destroyAllWindows()
